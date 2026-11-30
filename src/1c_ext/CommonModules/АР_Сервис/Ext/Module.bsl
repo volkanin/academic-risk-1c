@@ -159,7 +159,7 @@
 	Ресурсы.Добавить(Ресурс("/v1/events", "dateFrom, dateTo, cursor, limit",
 		"event_id, kind, student_id, occurred_at, payload"));
 	Ресурсы.Добавить(Ресурс("/v1/mapping/students-books", "asOf, cursor, limit",
-		"student_id, book_number, student_state"));
+		"student_id, book_id, book_number, student_state"));
 	Ресурсы.Добавить(Ресурс("/v1/scoring/latest", "limit",
 		"studentBookId, calculationDate, calculationId, riskProbability, riskCategory, modelVersion"));
 
@@ -589,7 +589,7 @@
 	КонецПопытки;
 
 	Данные = Новый Структура("status, calculationId, accepted", "ok", ИдентификаторРасчета, Записи.Количество());
-	Возврат АР_Сериализация.ОтветJSON(200, Данные);
+	Возврат АР_Сериализация.ОтветJSON(200, АР_Витрины.Оболочка(Данные, Неопределено, Неопределено));
 
 КонецФункции
 

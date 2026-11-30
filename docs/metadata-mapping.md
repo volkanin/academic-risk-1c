@@ -182,8 +182,9 @@ student_id, contract_id, amount, paid_date (дата документа), accrua
 ## 10. Соответствие студент и зачетная книжка (/mapping/students-books)
 
 Источник: срез СостояниеСтудентов на дату, все пары физлицо, зачетная
-книжка, начальная зачетная книжка. Поля student_id, book_number,
-student_state.
+книжка, начальная зачетная книжка. Поля student_id, book_id (идентификатор
+записи справочника ЗачетныеКниги, добавлен 28.11.2026 для отправки оценок
+в POST /scoring/batch), book_number, student_state.
 
 ## 11. Ограничения
 

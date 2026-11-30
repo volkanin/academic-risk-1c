@@ -54,7 +54,7 @@ CRLF, как в выгрузках Конфигуратора.
 | GET /fact/finance | dateFrom, dateTo, cursor, limit | оплаты по договорам |
 | GET /fact/load | cursor, limit | нагрузка семестра учебного плана |
 | GET /events | dateFrom, dateTo, cursor, limit | события: grade, debt_open, debt_closed, payment |
-| GET /mapping/students-books | asOf, cursor, limit | пары студент и номер зачетной книжки со состоянием |
+| GET /mapping/students-books | asOf, cursor, limit | пары студент, идентификатор и номер зачетной книжки, состояние |
 | POST /scoring/batch | | прием пакета оценок риска |
 | GET /scoring/latest | limit | последние записанные оценки |
 
