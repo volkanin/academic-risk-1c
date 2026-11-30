@@ -49,10 +49,10 @@ academic-risk-1c/
 │   ├── models/           # загрузчик модели с проверкой окружения
 │   ├── utils/            # подключение к БД, учебный календарь
 │   └── etl_pipeline.py   # загрузка всех источников в raw
-├── api/                  # REST API на FastAPI
+├── api/                  # REST API скоринга: FastAPI, объяснение SHAP, отправка в 1С
 ├── streaming/            # Kafka: producer и consumer
 ├── tests/                # unit и интеграционные тесты
-├── deployment/           # docker-compose.yml (PostgreSQL, Redis, Kafka)
+├── deployment/           # docker-compose.yml (PostgreSQL, Redis, Kafka, API)
 └── docs/
     ├── architecture.png      # диаграмма архитектуры
     ├── moodle_service_setup.md  # справка по настройке Moodle для выгрузки
@@ -101,11 +101,18 @@ docker compose -f deployment/docker-compose.yml --env-file .env up -d
 # реальные витрины 1С (расширение АР_АналитикаРиска опубликовано на http://localhost/uni/)
 .venv/Scripts/python -I src/onec_client/load.py
 .venv/Scripts/python -I src/onec_client/measure_moodle.py
+
+# API скоринга локально или в Docker Compose (полный стек)
+.venv/Scripts/python -I -m uvicorn api.main:app --port 8000
+docker compose -f deployment/docker-compose.yml --env-file .env up -d api
 ```
 
 Адрес и токен Moodle задаются в локальном .env (MOODLE_URL, MOODLE_TOKEN,
 MOODLE_SALT), настройки службы описаны в docs/moodle_service_setup.md.
-Параметры приемника витрин там же (1C_BASE_URL, 1C_USER, 1C_PASSWORD).
+Параметры приемника витрин и API там же (1C_BASE_URL, 1C_USER,
+1C_PASSWORD). Тесты и покрытие:
+
+    .venv/Scripts/python -I -m pytest tests/ --cov=api --cov=src/onec_client --cov=streaming
 
 ## Статус работ
 
@@ -118,6 +125,6 @@ MOODLE_SALT), настройки службы описаны в docs/moodle_serv
 | Фаза 4. Feature Store (offline PostgreSQL + online Redis), Moodle-ETL, веб-скрейпинг направлений | завершена |
 | Фаза 5. Kafka: поток событий признаков | завершена |
 | Интеграция с 1С:Университет: расширение АР_АналитикаРиска, приемник витрин, замер соответствия Moodle | завершена |
-| Фаза 6. REST API (FastAPI), Docker Compose, интерфейс | не начата |
-| Фаза 7. Тесты, документация | в работе (unit-тесты клиента и приемника) |
+| Фаза 6. REST API (FastAPI), Docker Compose полного стека | завершена |
+| Фаза 7. Тесты, документация | в работе (48 тестов, покрытие сервисных модулей 63%) |
 | Фаза 8. Отчёт, презентация, защита | не начата |

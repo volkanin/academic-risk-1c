@@ -26,8 +26,12 @@ import joblib
 MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
 
 
-def load_model(path: str | Path | None = None):
-    """Загружает модель и метаданные, возвращает (predict, meta)."""
+def load_pipeline(path: str | Path | None = None):
+    """Загружает конвейер модели с проверкой окружения, возвращает (pipeline, meta).
+
+    Конвейер ColumnTransformer + CatBoost нужен для объяснения оценок
+    (SHAP по встроенному механизму CatBoost с агрегацией one-hot).
+    """
     model_path = Path(path) if path else MODEL_DIR / "final_model.joblib"
     meta_path = MODEL_DIR / "model_metadata.json"
 
@@ -56,6 +60,12 @@ def load_model(path: str | Path | None = None):
             "Версии окружения не совпадают с версиями обучения модели: "
             f"{mismatch}. Установите версии из {meta_path.name} перед предсказанием."
         )
+    return model, meta
+
+
+def load_model(path: str | Path | None = None):
+    """Загружает модель и метаданные, возвращает (predict, meta)."""
+    model, meta = load_pipeline(path)
 
     expected = list(meta["features"])
 

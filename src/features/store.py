@@ -158,6 +158,10 @@ class FeatureStore:
             return None
         return {k: _from_redis(k, v) for k, v in values.items()}
 
+    def online_student_ids(self) -> list[str]:
+        """Идентификаторы всех студентов, материализованных в Redis."""
+        return [key[len(STUDENT_KEY):] for key in self.redis.scan_iter(f"{STUDENT_KEY}*")]
+
     def read_online_batch(self, student_ids: list[str]) -> dict[str, dict]:
         """Признаки нескольких студентов: словарь по идентификатору."""
         pipe = self.redis.pipeline()

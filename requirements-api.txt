@@ -1,0 +1,17 @@
+# Зависимости API сервиса (образ api/Dockerfile): подмножество
+# requirements.txt без инструментов обучения модели. Версии pandas, numpy,
+# scikit-learn и catboost закреплены по models/model_metadata.json: загрузчик
+# модели прерывает предсказание при расхождении версий окружения.
+fastapi
+uvicorn[standard]
+pydantic
+joblib
+scikit-learn==1.9.1
+catboost==1.2.10
+pandas==3.1.1
+numpy==2.5.5
+psycopg2-binary
+sqlalchemy
+redis
+httpx
+python-dotenv
