@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 ACTIVE_STATES = ("является студентом", "задолжник")
 BATCH = 500
+# Имя пользователя Moodle: латиница, цифры, точка, подчеркивание, дефис, собака
+VALID_LOGIN = re.compile(r"^[A-Za-z0-9._\-@]+$")
 
 
 def active_pairs(rows: list[dict]) -> dict[str, list[str]]:
@@ -54,6 +57,25 @@ def active_pairs(rows: list[dict]) -> dict[str, list[str]]:
         if book:
             pairs.setdefault(row["student_id"], []).append(book)
     return pairs
+
+
+def all_pairs(rows: list[dict], student_ids: set[str]) -> dict[str, list[str]]:
+    """Все студенты вуза (флаг is_student) и их номера книжек.
+
+    Действующие книжки идут первыми: у одного студента может быть несколько
+    зачетных книжек, для Moodle берется первая найденная. Номера живут только
+    в памяти на время замера.
+    """
+    pairs: dict[str, list[tuple[bool, str]]] = {}
+    for row in rows:
+        student_id = row.get("student_id")
+        book = row.get("book_number")
+        if student_id not in student_ids or not book:
+            continue
+        inactive = (row.get("student_state") or "").lower() not in ACTIVE_STATES
+        pairs.setdefault(student_id, []).append((inactive, book))
+    return {sid: [book for _, book in sorted(values, key=lambda v: v[0])]
+            for sid, values in pairs.items()}
 
 
 def moodle_users(client: MoodleClient, salt: str, books: list[str]) -> dict[str, int]:
@@ -77,6 +99,8 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Замер соответствия зачетных книжек и логинов Moodle")
     parser.add_argument("--mock", action="store_true", help="демонстрационный контур (эмулятор Moodle)")
+    parser.add_argument("--all-students", action="store_true",
+                        help="все студенты вуза, включая отчисленных и выпускников (для истории активности)")
     args = parser.parse_args()
 
     load_dotenv(ROOT / ".env")
@@ -88,8 +112,22 @@ def main() -> None:
     one_c = OneCClient.from_env()
     rows = one_c.fetch("mapping/students-books", params={"asOf": datetime.now().date().isoformat()})
     one_c.close()
-    pairs = active_pairs(rows)
-    books = sorted({b for values in pairs.values() for b in values})
+    if args.all_students:
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT student_id FROM cleaned.vs_students WHERE is_student")
+                student_ids = {row[0] for row in cur.fetchall()}
+        finally:
+            conn.close()
+        pairs = all_pairs(rows, student_ids)
+    else:
+        pairs = active_pairs(rows)
+    # Исторические номера книжек могут содержать символы, недопустимые в
+    # имени пользователя Moodle; такие значения в запрос не передаются.
+    all_books = sorted({b for values in pairs.values() for b in values})
+    books = [b for b in all_books if VALID_LOGIN.fullmatch(b)]
+    print(f"книжек вне формата имени пользователя Moodle: {len(all_books) - len(books)}", flush=True)
 
     if args.mock:
         moodle = MoodleClient("http://127.0.0.1:8010", "mocktoken")
@@ -101,30 +139,29 @@ def main() -> None:
             return
         moodle = MoodleClient(base, token)
 
-    print(f"действующих студентов: {len(pairs)}, зачетных книжек: {len(books)}", flush=True)
+    print(f"студентов в выборке: {len(pairs)}, зачетных книжек: {len(books)}", flush=True)
     try:
         users = moodle_users(moodle, salt, books)
     finally:
         moodle.close()
     print(f"найдено пользователей Moodle по логину-зачетке: {len(users)}", flush=True)
 
+    # Один студент одна запись: берется первая найденная книжка (действующая
+    # раньше прежних), чтобы таблица соответствия оставалась ключом студента.
     matched_students = 0
-    matched_books = 0
     map_rows = []
     for student_id, values in pairs.items():
-        hits = [book_hash(salt, b) for b in values if book_hash(salt, b) in users]
-        if hits:
-            matched_students += 1
-            matched_books += len(hits)
-            for h in hits:
-                map_rows.append((student_id, h, users[h],
-                                 datetime.now(timezone.utc)))
+        for book in values:
+            h = book_hash(salt, book)
+            if h in users:
+                matched_students += 1
+                map_rows.append((student_id, h, users[h], datetime.now(timezone.utc)))
+                break
 
     total = len(pairs)
     share = f"{matched_students / total:.1%}" if total else "-"
     print(f"студентов с совпадением книжки и логина: {matched_students} из {total} ({share})",
           flush=True)
-    print(f"совпавших пар студент-книжка: {matched_books}", flush=True)
 
     conn = connect()
     try:

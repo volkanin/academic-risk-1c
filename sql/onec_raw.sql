@@ -29,6 +29,22 @@ CREATE TABLE IF NOT EXISTS raw.onec_students (
     state       text
 );
 
+-- Эволюция схемы (решения заказчика 30.11.2026): регион это укрупненная
+-- группа по месту рождения, иногородний выводится из неё; студент вуза
+-- определяется пятью состояниями; дата зачисления и сумма баллов приходят
+-- из приказа «Зачисление в вуз».
+ALTER TABLE raw.onec_students ADD COLUMN IF NOT EXISTS is_non_local boolean;
+ALTER TABLE raw.onec_students ADD COLUMN IF NOT EXISTS is_student boolean;
+ALTER TABLE raw.onec_students ADD COLUMN IF NOT EXISTS admission_date date;
+ALTER TABLE raw.onec_students ADD COLUMN IF NOT EXISTS exam_score numeric;
+
+-- Дата среза загрузки витрины студентов: от неё отсчитывается возраст
+-- в точках наблюдения (src/features/real_points.py).
+CREATE TABLE IF NOT EXISTS raw.onec_meta (
+    key   text PRIMARY KEY,
+    value text
+);
+
 CREATE TABLE IF NOT EXISTS raw.onec_programs (
     program_id       text NOT NULL,
     title            text,

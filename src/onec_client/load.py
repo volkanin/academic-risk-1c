@@ -57,7 +57,7 @@ FINANCE_MARKERS = ("условий договора",)
 FIELDS = {
     "students": ("student_id", "book_number", "program_id", "group_code", "faculty",
                  "study_form", "basis", "gender", "birth_date", "region", "hostel",
-                 "privilege", "state"),
+                 "privilege", "state", "is_student", "admission_date", "exam_score"),
     "programs": ("program_id", "title", "faculty", "study_form", "year", "hours_per_credit"),
     "disciplines": ("program_id", "discipline_id", "discipline_title", "row_id", "semester",
                     "load_type", "unit", "amount", "credits"),
@@ -78,6 +78,59 @@ ORDINALS = {
     "шестой": 6, "седьмой": 7, "восьмой": 8, "девятый": 9, "десятый": 10,
     "одиннадцатый": 11, "двенадцатый": 12, "тринадцатый": 13, "четырнадцатый": 14,
 }
+
+# Регион студента выводится из места рождения (решение заказчика 30.11.2026).
+# Точное место рождения это персональное данные, в хранилище попадает только
+# укрупненная группа: свой регион, соседние регионы Урала и Западной Сибири,
+# другие регионы России, другие страны. Признак иногороднего: не свой регион.
+REGION_LOCAL = "Свердловская область"
+REGION_NEIGHBOURS = "Урал и Западная Сибирь"
+REGION_RUSSIA = "другие регионы России"
+REGION_FOREIGN = "другие страны"
+REGION_EMPTY = "не указан"
+# корни слов своего региона: область, Екатеринбург (в том числе Свердловск,
+# старое название города) и крупные города области без указания области
+LOCAL_MARKERS = (
+    "свердловск", "екатеринбург", "тагил", "первоуральск", "новоуральск", "сысерт",
+    "краснотурьинск", "каменск", "асбест", "серов", "ирбит", "камышлов",
+    "красноуфимск", "алапаевск", "реж", "богданович", "артемовск", "артёмовск",
+    "полевской", "верхняя пышма", "среднеуральск", "березовский", "берёзовский",
+    "салда", "кировград", "невьянск", "сухой лог", "талица", "туринск", "ивдель",
+    "североуральск", "волчанск", "карпинск",
+)
+NEIGHBOUR_MARKERS = (
+    "челяб", "курган", "перм", "тюмен", "ханты", "ямал", "оренбург", "башкорт",
+    "башкир", "удмурт",
+)
+FOREIGN_MARKERS = (
+    "казахстан", "алматы", "астана", "караганда", "шымкент", "узбекистан", "ташкент",
+    "самарканд", "андижан", "фергана", "наманган", "бухара", "киргиз", "кыргыз",
+    "бишкек", "таджикистан", "душанбе", "худжанд", "туркменистан", "азербайджан",
+    "баку", "армения", "ереван", "беларус", "белорусс", "минск", "украин", "киев",
+    "харьков", "одесс", "молдав", "молдов", "грузи", "китай", "кндр", "вьетнам",
+    "монголи", "индия", "турци", "афганистан", "иран", "сири", "ирак", "ангола",
+    "нигери", "гана", "марокко", "тунис", "египет", "эквадор", "перу", "колумби",
+    "бразили", "пакистан", "шри-ланка", "непал", "иордан", "кыргызстан", "ташкентская",
+)
+
+
+def region_bucket(value: str | None) -> tuple[str, bool | None]:
+    """Укрупненный регион по месту рождения и признак иногороднего.
+
+    Возврат: (группа региона, иногородний или None для пустого значения).
+    Признак иногороднего False только для своего региона; соседние регионы,
+    другие регионы России и другие страны дают True.
+    """
+    text = (value or "").lower().replace("ё", "е")
+    if not text.strip():
+        return REGION_EMPTY, None
+    if any(marker in text for marker in LOCAL_MARKERS):
+        return REGION_LOCAL, False
+    if any(marker in text for marker in NEIGHBOUR_MARKERS):
+        return REGION_NEIGHBOURS, True
+    if any(marker in text for marker in FOREIGN_MARKERS):
+        return REGION_FOREIGN, True
+    return REGION_RUSSIA, True
 
 
 def semester_num(text: str) -> int | None:
@@ -207,10 +260,11 @@ def _load_table(client: OneCClient, conn, *, route: str, table: str,
 
 
 def transform_students(rows: list[dict], salt: str, as_of: date) -> list[tuple]:
-    """Студенты: book_number псевдонимом, birth_date возрастом."""
+    """Студенты: book_number псевдонимом, birth_date возрастом, место рождения регионом."""
     _check_keys(rows, "students")
     out = []
     for row in rows:
+        region, non_local = region_bucket(row.get("region"))
         out.append((
             row["student_id"],
             book_hash(salt, row["book_number"]) if row.get("book_number") else None,
@@ -221,10 +275,14 @@ def transform_students(rows: list[dict], salt: str, as_of: date) -> list[tuple]:
             row.get("basis") or None,
             row.get("gender") or None,
             age_at(row.get("birth_date"), as_of),
-            row.get("region") or None,
+            region,
+            non_local,
             row.get("hostel"),
             row.get("privilege"),
             row.get("state") or None,
+            bool(row.get("is_student")),
+            row.get("admission_date") or None,
+            row.get("exam_score"),
         ))
     return out
 
@@ -403,14 +461,19 @@ def main() -> None:
     try:
         with conn.cursor() as cur:
             cur.execute(SQL_RAW.read_text(encoding="utf-8"))
+            cur.execute("""
+                INSERT INTO raw.onec_meta (key, value) VALUES ('students_as_of', %s)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            """, (as_of.isoformat(),))
         conn.commit()
         print("DDL raw.onec_* готов", flush=True)
 
         # Порядок колонок таблиц приема задан в sql/onec_raw.sql.
         columns = {
             "students": ("student_id", "book_hash", "program_id", "group_code", "faculty",
-                         "study_form", "basis", "gender", "age", "region", "hostel",
-                         "privilege", "state"),
+                         "study_form", "basis", "gender", "age", "region", "is_non_local",
+                         "hostel", "privilege", "state", "is_student", "admission_date",
+                         "exam_score"),
             "programs": ("program_id", "title", "faculty", "study_form", "year",
                          "hours_per_credit"),
             "disciplines": ("program_id", "discipline_id", "discipline_title", "row_id",

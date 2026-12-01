@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from onec_client.load import (_csv, transform_debts, transform_disciplines,
+from onec_client.load import (_csv, region_bucket, transform_debts, transform_disciplines,
                               transform_grades, transform_load, year_windows)
 
 
@@ -16,6 +16,25 @@ def test_year_windows_covers_years():
     assert len(windows) == 15
     assert windows[0] == ("2012-01-01", "2012-12-31")
     assert windows[-1] == ("2026-01-01", "2026-12-31")
+
+
+def test_region_bucket_local_variants():
+    for value in ("РОССИЯ Свердловская область", "г. Екатеринбург", "г. Екатеринбург Свердловской обл.",
+                  "гор.Екатеринбург", "г. Свердловск", "Свердловская область г. Свердловск",
+                  "0 Екатеринбург", "г. Нижний Тагил", "г. Новоуральск, Свердловская область"):
+        assert region_bucket(value) == ("Свердловская область", False), value
+
+
+def test_region_bucket_other_groups():
+    assert region_bucket("РОССИЯ Челябинская область")[0] == "Урал и Западная Сибирь"
+    assert region_bucket("Тюменская область Ханты-Мансийский автон. округ") == ("Урал и Западная Сибирь", True)
+    assert region_bucket("г. Пермь")[0] == "Урал и Западная Сибирь"
+    assert region_bucket("РОССИЯ Красноярский край") == ("другие регионы России", True)
+    assert region_bucket("г. Москва") == ("другие регионы России", True)
+    assert region_bucket("Казахстан, г. Алматы") == ("другие страны", True)
+    assert region_bucket("г. Ташкент")[0] == "другие страны"
+    assert region_bucket("") == ("не указан", None)
+    assert region_bucket(None) == ("не указан", None)
 
 
 def test_transform_disciplines_parses_semester():

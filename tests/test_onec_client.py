@@ -201,18 +201,27 @@ def test_transform_students_pseudonymizes():
     row = {"student_id": "00000000-0000-4000-8000-000000000001", "book_number": "Тест-Книга01",
            "program_id": "p1", "group_code": "101", "faculty": "институт", "study_form": "очная",
            "basis": "бюджетная основа", "gender": "Женский", "birth_date": "2003-03-10",
-           "region": "", "hostel": None, "privilege": None, "state": "Является студентом"}
+           "region": "г. Тестовск Свердловской обл.", "hostel": None, "privilege": True,
+           "state": "Является студентом", "is_student": True,
+           "admission_date": "2021-09-01", "exam_score": 287}
     rows = transform_students([row], SALT, __import__("datetime").date(2026, 11, 28))
     values = dict(zip(("student_id", "book_hash", "program_id", "group_code", "faculty",
-                       "study_form", "basis", "gender", "age", "region", "hostel",
-                       "privilege", "state"), rows[0]))
+                       "study_form", "basis", "gender", "age", "region", "is_non_local", "hostel",
+                       "privilege", "state", "is_student", "admission_date", "exam_score"), rows[0]))
     assert values["book_hash"] == book_hash(SALT, "Тест-Книга01")
     assert values["age"] == 23
     assert values["state"] == "Является студентом"
-    # номера книжки и даты рождения в строке нет ни в каком виде
+    assert values["is_student"] is True
+    assert values["privilege"] is True
+    assert values["exam_score"] == 287
+    # точное место рождения заменено укрупненным регионом
+    assert values["region"] == "Свердловская область"
+    assert values["is_non_local"] is False
     flat = repr(rows[0])
+    # номера книжки, даты рождения и точного места рождения в строке нет
     assert "Тест-Книга01" not in flat
     assert "2003-03-10" not in flat
+    assert "Тестовск" not in flat
 
 
 def test_unknown_field_stops_load():
