@@ -1,0 +1,80 @@
+{
+  "version": "rf-400",
+  "model_type": "RandomForestClassifier в Pipeline (ColumnTransformer: median+StandardScaler, OneHotEncoder)",
+  "params": {
+    "max_features": 0.5,
+    "min_samples_leaf": 40,
+    "n_estimators": 400
+  },
+  "features": [
+    "age",
+    "gender",
+    "region",
+    "is_non_local",
+    "hostel",
+    "privilege",
+    "study_form",
+    "basis",
+    "exam_score",
+    "semesters_done",
+    "gpa_mean",
+    "gpa_last",
+    "gpa_prev",
+    "gpa_delta",
+    "gpa_slope",
+    "gpa_std",
+    "worsening_streak",
+    "first_attempt_share",
+    "n_retries",
+    "n_no_shows",
+    "n_fails",
+    "n_fails_last",
+    "fail_rate_last",
+    "debts_open",
+    "debts_open_recent",
+    "stale_debts",
+    "debts_closed",
+    "debts_days_open",
+    "group_gpa_prev",
+    "credits_planned",
+    "n_exams_planned",
+    "on_leave",
+    "leaves_taken"
+  ],
+  "categorical": [
+    "gender",
+    "region",
+    "study_form",
+    "basis"
+  ],
+  "boolean": [
+    "is_non_local",
+    "hostel",
+    "privilege",
+    "on_leave"
+  ],
+  "created": "2026-12-01T00:17:11",
+  "data": "реальные витрины 1С, точки студент-полугодие (src/features/real_points.py)",
+  "train": "наблюдения 2015-2022",
+  "test": "наблюдения 2023-2025",
+  "metrics_test": {
+    "финальная модель на реальных данных": {
+      "ROC-AUC": 0.955,
+      "PR-AUC": 0.302,
+      "Brier": 0.014,
+      "recall@100": 0.72,
+      "precision@100": 0.237
+    }
+  },
+  "thresholds": {
+    "high": 0.31703301315912397,
+    "medium": 0.13973096106745578
+  },
+  "versions": {
+    "python": "3.12.10",
+    "scikit-learn": "1.9.1",
+    "catboost": "1.2.10",
+    "pandas": "3.1.1",
+    "numpy": "2.5.5"
+  }
+}
