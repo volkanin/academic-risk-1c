@@ -127,16 +127,18 @@ def scores_push(body: PushRequest) -> dict:
         raise HTTPException(status_code=409, detail="список оценок пуст, отправлять нечего")
 
     calculation_id = body.calculation_id or calculation_id_for(scored.get("as_of"))
+    factors = service.explain_batch([item["student_id"] for item in items], top=3)
     client = OneCClient.from_env()
     try:
         if body.demo:
-            payload = prepare_items_demo(items)
+            payload = prepare_items_demo(items, factors)
             accepted = service.push_batch(payload, calculation_id, client,
                                           calculation_date=scored.get("as_of"))
             skipped = 0
         else:
-            mapping = book_mapping(client, scored.get("as_of"))
-            payload, skipped = prepare_items(items, mapping)
+            mapping = book_mapping(client, scored.get("as_of"),
+                                   {item["student_id"] for item in items})
+            payload, skipped = prepare_items(items, mapping, factors)
             if not payload:
                 raise HTTPException(
                     status_code=409,

@@ -15,3 +15,5 @@ sqlalchemy
 redis
 httpx
 python-dotenv
+# объяснение оценок моделей без встроенного SHAP (случайный лес)
+shap

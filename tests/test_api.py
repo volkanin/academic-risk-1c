@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
-from api.explain import explain_one
+from api.explain import explain_one, explain_row
 from api.push import calculation_id_for, prepare_items, prepare_items_demo
 from api.scoring import ScoringService, StudentNotInStore
 
@@ -192,7 +192,7 @@ def test_push_demo_payload_contract(client):
 
 def test_push_real_mode_uses_book_mapping(client, monkeypatch):
     mapping = {"11111111-1111-4111-8111-111111111111": "aaaa0000-0000-4000-8000-000000000001"}
-    monkeypatch.setattr(api_main, "book_mapping", lambda client, as_of: mapping)
+    monkeypatch.setattr(api_main, "book_mapping", lambda client, as_of, student_ids=None: mapping)
     FakeOneCClient.sent = None
     response = client.post("/scores/push", json={"limit": 5})
     assert response.status_code == 200
@@ -204,7 +204,7 @@ def test_push_real_mode_uses_book_mapping(client, monkeypatch):
 
 
 def test_push_real_mode_without_mapping_409(client, monkeypatch):
-    monkeypatch.setattr(api_main, "book_mapping", lambda client, as_of: {})
+    monkeypatch.setattr(api_main, "book_mapping", lambda client, as_of, student_ids=None: {})
     response = client.post("/scores/push", json={"limit": 5})
     assert response.status_code == 409
 
@@ -245,11 +245,57 @@ def test_calculation_id_is_stable_and_short():
 # ---------- служба ----------
 
 
-def test_category_boundaries():
-    assert ScoringService.category(0.6) == "высокий"
-    assert ScoringService.category(0.59) == "средний"
-    assert ScoringService.category(0.3) == "средний"
-    assert ScoringService.category(0.29) == "низкий"
+def test_category_boundaries_default_thresholds():
+    service = ScoringService(pipeline=FakePipeline(), meta=META, store=FakeStore(STUDENTS))
+    assert service.category(0.6) == "высокий"
+    assert service.category(0.59) == "средний"
+    assert service.category(0.3) == "средний"
+    assert service.category(0.29) == "низкий"
+    assert service.version == "catboost-250"
+
+
+def test_category_thresholds_come_from_model_metadata():
+    meta = dict(META, params={"n_estimators": 400}, version="rf-400",
+                thresholds={"high": 0.32, "medium": 0.14})
+    service = ScoringService(pipeline=FakePipeline(), meta=meta, store=FakeStore(STUDENTS))
+    assert service.category(0.32) == "высокий"
+    assert service.category(0.2) == "средний"
+    assert service.category(0.1) == "низкий"
+    assert service.version == "rf-400"
+
+
+def test_explain_forest_through_shap():
+    """Объяснение модели без встроенного SHAP: объяснитель деревьев shap."""
+    import numpy as np
+    import pandas as pd
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+    rng = np.random.RandomState(0)
+    frame = pd.DataFrame({"gpa_mean": rng.uniform(2, 5, 200), "debts_open": rng.poisson(2, 200),
+                          "gender": rng.choice(["Мужской", "Женский"], 200)})
+    y = ((frame["gpa_mean"] < 3) | (frame["debts_open"] > 3)).astype(int)
+    cols = ["gpa_mean", "debts_open", "gender"]
+    forest = Pipeline([
+        ("pre", ColumnTransformer([
+            ("num", Pipeline([("imputer", SimpleImputer(strategy="median")),
+                              ("scaler", StandardScaler())]), ["gpa_mean", "debts_open"]),
+            ("cat", OneHotEncoder(handle_unknown="ignore"), ["gender"])])),
+        ("clf", RandomForestClassifier(n_estimators=20, random_state=0)),
+    ])
+    forest.fit(frame, y)
+    student = {"gpa_mean": 2.1, "debts_open": 6, "gender": "Мужской"}
+    factors = explain_one(forest, student, cols, top=3)
+    assert [f["column"] for f in factors] == cols or set(f["column"] for f in factors) == set(cols)
+    by_column = {f["column"]: f["contribution"] for f in factors}
+    assert by_column["debts_open"] > 0 and by_column["gpa_mean"] > 0
+    assert all(f["direction"] in ("повышает риск", "снижает риск") for f in factors)
+    # целые и категория с пропусками приводятся к числовым и неизвестной категории
+    rows = explain_row(forest, pd.DataFrame([{"gpa_mean": 4.5, "debts_open": None, "gender": None}]), cols)
+    assert len(rows) == 1
 
 
 def test_student_not_in_store_exception():

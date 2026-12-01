@@ -72,6 +72,8 @@ services:
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # модель API: реальная (models/real_model.joblib) или синтетического контура
+      MODEL_PATH: ${MODEL_PATH:-models/real_model.joblib}
       # 1С опубликован на хосте: контейнер обращается к шлюзу Docker Desktop
       1C_BASE_URL: http://host.docker.internal/uni/hs/analytics/v1
     extra_hosts:

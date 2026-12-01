@@ -11,13 +11,14 @@
 
 Использование:
     from src.models.loader import load_model
-    predict, meta = load_model()
+    predict, meta = load_model()  # модель из MODEL_PATH (.env), по умолчанию models/final_model.joblib
     proba = predict(X)  # X: DataFrame с колонками из meta['features']
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -31,9 +32,21 @@ def load_pipeline(path: str | Path | None = None):
 
     Конвейер ColumnTransformer + CatBoost нужен для объяснения оценок
     (SHAP по встроенному механизму CatBoost с агрегацией one-hot).
+    Путь к файлу модели берется из аргумента или переменной MODEL_PATH в .env
+    (относительно корня репозитория); метаданные лежат рядом в файле
+    <имя модели>_metadata.json.
     """
-    model_path = Path(path) if path else MODEL_DIR / "final_model.joblib"
-    meta_path = MODEL_DIR / "model_metadata.json"
+    from dotenv import load_dotenv
+
+    load_dotenv(MODEL_DIR.parent / ".env")
+    if path is None:
+        path = os.getenv("MODEL_PATH", "final_model.joblib")
+    model_path = Path(path)
+    if not model_path.is_absolute():
+        model_path = MODEL_DIR.parent / model_path
+    meta_path = model_path.with_name(model_path.stem + "_metadata.json")
+    if not meta_path.exists():
+        meta_path = MODEL_DIR / "model_metadata.json"
 
     model = joblib.load(model_path)
     meta = json.loads(meta_path.read_text(encoding="utf-8"))

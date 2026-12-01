@@ -9,14 +9,20 @@
 
 from __future__ import annotations
 
+import weakref
+
 import numpy as np
 import pandas as pd
 from catboost import Pool as CatPool
 
-# Состав колонок финальной модели (ноутбук 03): булевы колонки идут в
-# числовую ветку конвейера, категориальные в one-hot.
+# Состав колонок модели (ноутбук 03): булевы колонки идут в числовую ветку
+# конвейера, категориальные в one-hot.
 CAT_COLS = ["gender", "region", "study_form", "basis", "previous_education", "faculty"]
 BOOL_COLS = ["is_non_local", "hostel", "privilege", "medal", "on_leave"]
+
+# Объяснители древесных моделей без встроенного SHAP (случайный лес):
+# построение объяснителя дорогое, он строится один раз на модель.
+_TREE_EXPLAINERS = weakref.WeakKeyDictionary()
 
 
 def prepare_frame(rows: list[dict], columns: list[str]) -> pd.DataFrame:
@@ -26,8 +32,10 @@ def prepare_frame(rows: list[dict], columns: list[str]) -> pd.DataFrame:
     остаются строками, пропуски дают None.
     """
     df = pd.DataFrame(rows, columns=columns)
-    for col in BOOL_COLS:
-        if col in df.columns:
+    # Нечисловые типы (целые с пропусками, Decimal, булевы) приводятся к float,
+    # как при обучении; категориальные остаются строками.
+    for col in columns:
+        if col not in CAT_COLS:
             df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
 
@@ -44,6 +52,31 @@ def _orig_col(name: str) -> str:
     return name
 
 
+def _shap_values(clf, transformed, names: list[str]) -> np.ndarray:
+    """Вклады закодированных признаков по строкам.
+
+    CatBoost считает их встроенным механизмом; прочие древесные модели
+    (случайный лес) через TreeExplainer библиотеки shap, для бинарного
+    классификатора берется класс 1.
+    """
+    if hasattr(clf, "get_feature_importance"):
+        return clf.get_feature_importance(CatPool(transformed, feature_names=names),
+                                          type="ShapValues")[:, :-1]
+    import shap
+
+    dense = transformed.toarray() if hasattr(transformed, "toarray") else np.asarray(transformed)
+    explainer = _TREE_EXPLAINERS.get(clf)
+    if explainer is None:
+        explainer = shap.TreeExplainer(clf)
+        _TREE_EXPLAINERS[clf] = explainer
+    values = explainer.shap_values(dense)
+    if getattr(values, "ndim", 0) == 3:
+        return values[..., 1]
+    if isinstance(values, list):
+        return values[1]
+    return values
+
+
 def explain_row(pipeline, df: pd.DataFrame, columns: list[str], top: int = 5) -> list[dict]:
     """Вклады признаков для строк DataFrame (одной или нескольких).
 
@@ -54,8 +87,7 @@ def explain_row(pipeline, df: pd.DataFrame, columns: list[str], top: int = 5) ->
     clf = pipeline.named_steps["clf"]
     names = list(pre.get_feature_names_out())
     transformed = pre.transform(df[columns])
-    shap = clf.get_feature_importance(CatPool(transformed, feature_names=names),
-                                      type="ShapValues")[:, :-1]
+    shap = _shap_values(clf, transformed, names)
     orig_names = np.array([_orig_col(n) for n in names])
     result = []
     for row_values in shap:

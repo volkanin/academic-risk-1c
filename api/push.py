@@ -26,15 +26,30 @@ for _path in (str(ROOT), str(ROOT / "src")):
 from onec_client.client import OneCClient  # noqa: E402
 
 
-def book_mapping(client: OneCClient, as_of: str | None = None) -> dict[str, str]:
-    """Соответствие student_id и book_id из витрины соответствия."""
+def book_mapping(client: OneCClient, as_of: str | None = None,
+                 student_ids: set[str] | None = None) -> dict[str, str]:
+    """Соответствие student_id и book_id из витрины соответствия.
+
+    Берется книжка действующего обучения из витрины студентов (у части
+    студентов в истории несколько книжек); если она не найдена в витрине
+    соответствия, первая пара студента. Номера книжек живут только в памяти
+    на время запроса, в журналы и хранилище не попадают.
+    """
     params = {"asOf": as_of} if as_of else {}
-    rows = client.fetch("mapping/students-books", params=params)
+    pairs = client.fetch("mapping/students-books", params=params)
+    by_book = {(row.get("student_id"), row.get("book_number")): row["book_id"]
+               for row in pairs if row.get("book_id")}
     mapping: dict[str, str] = {}
-    for row in rows:
-        book_id = row.get("book_id")
-        if row.get("student_id") and book_id and row["student_id"] not in mapping:
-            mapping[row["student_id"]] = book_id
+    for row in pairs:
+        if row.get("student_id") and row.get("book_id") and row["student_id"] not in mapping:
+            mapping[row["student_id"]] = row["book_id"]
+    wanted = student_ids if student_ids is not None else set(mapping)
+    if wanted:
+        students = client.fetch("dim/students", params=params)
+        for row in students:
+            key = (row.get("student_id"), row.get("book_number"))
+            if row.get("student_id") in wanted and key in by_book:
+                mapping[row["student_id"]] = by_book[key]
     return mapping
 
 

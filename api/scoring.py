@@ -31,15 +31,20 @@ class ScoringService:
         self.pipeline, self.meta = (pipeline, meta) if pipeline is not None else load_pipeline()
         self.store = store or FeatureStore()
         self.columns = list(self.meta["features"])
-        self.version = f"catboost-{self.meta['params']['iterations']}"
+        params = self.meta.get("params", {})
+        size = params.get("iterations") or params.get("n_estimators") or ""
+        self.version = self.meta.get("version") or (f"catboost-{size}" if size else "model")
+        # Пороги категорий приходят с моделью (пороги реальной модели заданы
+        # по валидации); для модели синтетического контура без порогов
+        # действуют прежние значения 0.6 и 0.3.
+        self.thresholds = self.meta.get("thresholds", {"high": 0.6, "medium": 0.3})
         self.created = self.meta.get("created", "")
 
-    @staticmethod
-    def category(probability: float) -> str:
+    def category(self, probability: float) -> str:
         """Категория внимания куратора по вероятности."""
-        if probability >= 0.6:
+        if probability >= self.thresholds["high"]:
             return "высокий"
-        if probability >= 0.3:
+        if probability >= self.thresholds["medium"]:
             return "средний"
         return "низкий"
 
@@ -100,6 +105,22 @@ class ScoringService:
             "count": len(rows),
             "items": rows,
         }
+
+    def explain_batch(self, student_ids: list[str], top: int = 5) -> dict[str, list[dict]]:
+        """Объяснения нескольких студентов в формате score_one."""
+        features = self.store.read_online_batch(student_ids)
+        if not features:
+            return {}
+        ids = list(features)
+        df = prepare_frame([features[sid] for sid in ids], self.columns)
+        rows = explain_row(self.pipeline, df, self.columns, top=top)
+        result = {}
+        for sid, items in zip(ids, rows):
+            for item in items:
+                item["value"] = features[sid].get(item["column"])
+                item["direction"] = "повышает риск" if item["contribution"] > 0 else "снижает риск"
+            result[sid] = items
+        return result
 
     def push_batch(self, items: list[dict], calculation_id: str, client,
                    calculation_date: str | None = None) -> dict:
