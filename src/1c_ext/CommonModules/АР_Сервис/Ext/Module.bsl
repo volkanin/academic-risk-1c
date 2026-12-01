@@ -142,7 +142,7 @@
 
 	Ресурсы = Новый Массив;
 	Ресурсы.Добавить(Ресурс("/v1/dim/students", "asOf, cursor, limit",
-		"student_id, book_number, program_id, group_code, faculty, study_form, basis, gender, birth_date, region, hostel, privilege, state"));
+		"student_id, book_number, program_id, group_code, faculty, study_form, basis, gender, birth_date, region, hostel, privilege, state, is_student, admission_date, exam_score"));
 	Ресурсы.Добавить(Ресурс("/v1/dim/programs", "cursor, limit", "program_id, title, faculty, study_form, year, hours_per_credit"));
 	Ресурсы.Добавить(Ресурс("/v1/dim/disciplines", "cursor, limit",
 		"program_id, discipline_id, discipline_title, row_id, semester, load_type, unit, amount, credits"));
@@ -173,7 +173,7 @@
 	Примечания = Новый Массив;
 	Примечания.Добавить("state справочное поле текущего состояния, для обучения моделей непригодно");
 	Примечания.Добавить("entered_at пустое: дата внесения записи в источниках отсутствует, хвост отсекается запаздыванием на стороне приемника");
-	Примечания.Добавить("hostel, privilege пустые: в источниках не ведутся");
+	Примечания.Добавить("is_student: состояния студента вуза; admission_date, exam_score, privilege из приказа о зачислении; region это место рождения, приемник укрупняет до региона; hostel выводится приемником из приказов о заселении и выселении");
 	Примечания.Добавить("program_id это документ учебного плана, соединяется между студентами, дисциплинами, оценками и нагрузкой");
 	Примечания.Добавить("order_type, order_kind, grade, control_type передаются наименованиями справочников метода /v1/reference");
 	Схема.Вставить("notes", Примечания);
