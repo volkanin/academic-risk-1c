@@ -39,13 +39,16 @@ def main() -> None:
     parser.add_argument("--as-of", type=parse_date)
     parser.add_argument("--dates", type=parse_dates)
     parser.add_argument("--student")
+    parser.add_argument("--real", action="store_true",
+                        help="контур реальных витрин 1С (по умолчанию синтетический)")
     args = parser.parse_args()
 
-    store = FeatureStore()
+    store = FeatureStore(contour="real" if args.real else "synthetic")
 
     if args.command == "init":
         store.apply_ddl()
-        print("таблицы и SQL-функции Feature Store созданы")
+        print("таблицы и SQL-функции Feature Store созданы"
+              + (" (контур реальных витрин)" if args.real else ""))
 
     elif args.command == "build":
         if not args.as_of:
@@ -57,7 +60,7 @@ def main() -> None:
         if not args.dates:
             parser.error("backfill требует --dates через запятую")
         report = store.backfill(args.dates)
-        print(report.to_string(index=False))
+        print(f"историческое заполнение, {len(report)} строк на {len(args.dates)} дат")
 
     elif args.command == "materialize":
         n = store.materialize(args.as_of)

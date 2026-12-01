@@ -12,6 +12,8 @@ Online-хранилище: Redis, актуальный срез признако
   версия состава признаков.
 
 Запуск команд: .venv/Scripts/python src/features/run_store.py <команда>.
+Контур задается параметром contour: синтетический (по умолчанию) или real
+(реальные витрины 1С, SQL-функции sql/feature_store_real.sql).
 """
 
 from __future__ import annotations
@@ -31,6 +33,19 @@ from utils.db import connect, engine  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
+# Контуры хранилища: синтетический контингент (разработка методики) и
+# реальные витрины 1С. Отличаются SQL-функциями среза на дату и таблицами;
+# online-хранилище (Redis) общее, материализация заменяет контингент целиком.
+CONTOURS = {
+    "synthetic": {"ddl": "feature_store.sql", "build": "features.build_snapshot",
+                  "backfill": "features.backfill(%s)",
+                  "table": "features.fs_students", "snapshots": "features.fs_snapshots",
+                  "schema_version": 1},
+    "real": {"ddl": "feature_store_real.sql", "build": "features.build_snapshot_real",
+             "backfill": "features.backfill_real(%s::date[])",
+             "table": "features.fs_students_real", "snapshots": "features.fs_snapshots_real",
+             "schema_version": 2},
+}
 META_KEY = "fs:meta"
 STUDENT_KEY = "fs:student:"
 
@@ -45,10 +60,13 @@ INT_COLUMNS = {
     # поля потока событий (streaming/consumer.py)
     "n_grade_events", "n_debt_open_events", "n_debt_closed_events",
     "n_payment_events",
+    # колонки реального контура
+    "half", "n_fails", "n_fails_last", "debts_open_recent", "stale_debts",
 }
 FLOAT_COLUMNS = {
     "gpa_mean", "gpa_last", "gpa_prev", "gpa_delta", "gpa_slope", "gpa_std",
     "first_attempt_share", "group_gpa_prev", "credits_planned", "exam_score",
+    "fail_rate_last",
 }
 BOOL_COLUMNS = {"is_non_local", "hostel", "privilege", "medal", "on_leave"}
 
@@ -57,9 +75,10 @@ class FeatureStore:
     """Чтение признаков из offline (PostgreSQL) и online (Redis) хранилищ."""
 
     def __init__(self, pg: psycopg2.extensions.connection | None = None,
-                 redis_client: redis.Redis | None = None):
+                 redis_client: redis.Redis | None = None, contour: str = "synthetic"):
         self._pg = pg
         self._redis = redis_client
+        self.names = CONTOURS[contour]
 
     # ---------- соединения ----------
 
@@ -83,7 +102,7 @@ class FeatureStore:
 
     def apply_ddl(self) -> None:
         """Создать таблицы и функции Feature Store (идемпотентно)."""
-        sql = (ROOT / "sql" / "feature_store.sql").read_text(encoding="utf-8")
+        sql = (ROOT / "sql" / self.names["ddl"]).read_text(encoding="utf-8")
         with self.pg.cursor() as cur:
             cur.execute(sql)
         self.pg.commit()
@@ -91,7 +110,7 @@ class FeatureStore:
     def build_offline(self, as_of: date) -> int:
         """Построить один срез признаков на дату. Возвращает число точек."""
         with self.pg.cursor() as cur:
-            cur.execute("SELECT features.build_snapshot(%s)", (as_of,))
+            cur.execute(f"SELECT {self.names['build']}(%s)", (as_of,))
             n = cur.fetchone()[0]
         self.pg.commit()
         return n
@@ -99,7 +118,7 @@ class FeatureStore:
     def backfill(self, dates: list[date]) -> pd.DataFrame:
         """Историческое заполнение по списку дат наблюдения."""
         with self.pg.cursor() as cur:
-            cur.execute("SELECT * FROM features.backfill(%s)", (dates,))
+            cur.execute(f"SELECT * FROM {self.names['backfill']}", (dates,))
             rows = cur.fetchall()
             cols = [d.name for d in cur.description]
         self.pg.commit()
@@ -108,14 +127,14 @@ class FeatureStore:
     def snapshot_dates(self) -> list[date]:
         """Даты всех построенных срезов."""
         with self.pg.cursor() as cur:
-            cur.execute("SELECT as_of FROM features.fs_snapshots ORDER BY as_of")
+            cur.execute(f"SELECT as_of FROM {self.names['snapshots']} ORDER BY as_of")
             return [r[0] for r in cur.fetchall()]
 
     def read_offline(self, as_of: date | None = None,
                      student_ids: list[str] | None = None) -> pd.DataFrame:
         """Прочитать offline-срез. Без даты берётся последний."""
         eng = engine()
-        sql = "SELECT * FROM features.fs_students WHERE as_of = %s"
+        sql = f"SELECT * FROM {self.names['table']} WHERE as_of = %s"
         params: tuple = (as_of or self.latest_as_of(),)
         if student_ids:
             sql += " AND student_id = ANY(%s)"
@@ -124,7 +143,7 @@ class FeatureStore:
 
     def latest_as_of(self) -> date:
         with self.pg.cursor() as cur:
-            cur.execute("SELECT max(as_of) FROM features.fs_students")
+            cur.execute(f"SELECT max(as_of) FROM {self.names['table']}")
             return cur.fetchone()[0]
 
     # ---------- online: Redis ----------
@@ -145,7 +164,7 @@ class FeatureStore:
             "as_of": str(df["as_of"].iloc[0]),
             "built_at": pd.Timestamp.now().isoformat(timespec="seconds"),
             "n_students": str(len(df)),
-            "schema_version": str(SCHEMA_VERSION),
+            "schema_version": str(self.names["schema_version"]),
             "columns": ",".join(df.columns),
         }
         r.hset(META_KEY, mapping=meta)
