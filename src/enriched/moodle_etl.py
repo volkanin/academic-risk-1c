@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import pickle
 import sys
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -162,6 +163,18 @@ def build_student_map(client: MoodleClient, salt: str, conn, course_ids=None) ->
     return matched
 
 
+def mapped_students(conn) -> dict:
+    """Студенты соответствия: псевдоним логина и (студент, год зачисления, план)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT m.username_hash, m.student_id, st.admission_year, st.program_id
+               FROM enriched.student_map m
+               JOIN cleaned.vs_students st USING (student_id)"""
+        )
+        return {row[0]: (row[1], int(row[2]) if row[2] is not None else None, row[3])
+                for row in cur.fetchall()}
+
+
 def collect_activity(client: MoodleClient, salt: str, conn, limit_courses: int | None = None,
                      course_ids: set[int] | None = None, verbose: bool = False) -> dict:
     """Выгрузить активность по курсам и собрать действия по псевдонимам.
@@ -170,15 +183,9 @@ def collect_activity(client: MoodleClient, salt: str, conn, limit_courses: int |
     со студентами только через хеш логина; идентификатор пользователя Moodle
     служебный и в enriched не попадает. limit_courses ограничивает число
     курсов для пробного прогона. Ошибка на одном курсе пропускает курс,
-    не прерывая выгрузку.
+    не прерывая выгрузки.
     """
-    with conn.cursor() as cur:
-        cur.execute(
-            """SELECT m.username_hash, m.student_id, st.admission_year, st.program_id
-               FROM enriched.student_map m
-               JOIN cleaned.vs_students st USING (student_id)"""
-        )
-        students = {row[0]: (row[1], row[2], row[3]) for row in cur.fetchall()}
+    students = mapped_students(conn)
 
     moodle_usernames: dict[int, str] = {}
     enrolled_users: set[int] = set()
@@ -294,7 +301,8 @@ def load_activity(summary: dict, conn) -> tuple[int, int]:
     for h, (student_id, adm_year, program_id) in summary["students"].items():
         events = summary["events_by_student"].get(h, [])
         sem_max = sem_max_by_program.get(program_id)
-        if not events or sem_max is None:
+        # без года зачисления или плана неделя семестра не определяется
+        if not events or sem_max is None or adm_year is None:
             continue
         for day, course_id in events:
             bucket = semester_week(adm_year, sem_max, day)
@@ -368,6 +376,9 @@ def main() -> None:
                         help="выгрузить только указанные курсы через запятую")
     parser.add_argument("--verbose", action="store_true",
                         help="печатать каждый обработанный курс")
+    parser.add_argument("--cache",
+                        help="файл кэша действий (pickle): сохраняется после обхода, "
+                             "при повторном запуске с тем же набором курсов обход не повторяется")
     args = parser.parse_args()
 
     load_dotenv(ROOT / ".env")
@@ -398,11 +409,35 @@ def main() -> None:
         except MoodleError as error:
             print(f"связь установлена (информация о службе недоступна: {error})")
 
-        matched = build_student_map(client, salt, conn, course_ids=args.course_ids)
-        print(f"связано студентов по логину-зачётке: {matched}")
+        if args.mock:
+            # Демонстрационный контур: соответствие строится по логинам эмулятора
+            matched = build_student_map(client, salt, conn, course_ids=args.course_ids)
+        else:
+            # Реальный контур: соответствие заполнено из витрины расширения 1С
+            # (src/onec_client/measure_moodle.py) и не перестраивается.
+            with conn.cursor() as cur:
+                cur.execute("SELECT count(*) FROM enriched.student_map")
+                matched = cur.fetchone()[0]
+        print(f"студентов в соответствии с Moodle: {matched}")
 
-        summary = collect_activity(client, salt, conn, limit_courses=args.limit_courses,
-                                   course_ids=args.course_ids, verbose=args.verbose)
+        # Полный обход занимает около часа: действия кэшируются в файл,
+        # чтобы ошибка на шаге загрузки не заставляла повторять обход
+        summary = None
+        if args.cache and os.path.exists(args.cache):
+            with open(args.cache, "rb") as f:
+                cached = pickle.load(f)
+            same_scope = (cached.get("limit_courses") == args.limit_courses
+                          and cached.get("course_ids") == (sorted(args.course_ids) if args.course_ids else None))
+            if same_scope:
+                summary = dict(cached, students=mapped_students(conn))
+                print(f"действия прочитаны из кэша: курсов {cached['n_courses']}")
+        if summary is None:
+            summary = collect_activity(client, salt, conn, limit_courses=args.limit_courses,
+                                       course_ids=args.course_ids, verbose=args.verbose)
+            if args.cache:
+                with open(args.cache, "wb") as f:
+                    pickle.dump(dict(summary, limit_courses=args.limit_courses,
+                                     course_ids=sorted(args.course_ids) if args.course_ids else None), f)
         n_weeks, n_agg = load_activity(summary, conn)
         with_active = len(summary["events_by_student"])
         print(f"курсов: {summary['n_courses']}, действий студентов контингента: {summary['n_events']}")
