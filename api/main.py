@@ -5,7 +5,7 @@
 - POST /score: оценка одного студента с объяснением (студент, вероятность,
   категория, главные факторы);
 - GET /scores/list: послесессионный список на дату материализации,
-  отсортированный по вероятности;
+  отсортированный по вероятности; по умолчанию рабочая длина LIST_SIZE;
 - POST /scores/push: отправка списка в 1С POST /scoring/batch (реальный
   режим через витрину соответствия book_id, демонстрационный --demo).
 
@@ -29,7 +29,7 @@ for _path in (str(ROOT), str(ROOT / "src")):
 
 from api.push import (book_mapping, calculation_id_for,  # noqa: E402
                       prepare_items, prepare_items_demo)
-from api.scoring import ScoringService, StudentNotInStore  # noqa: E402
+from api.scoring import LIST_SIZE, ScoringService, StudentNotInStore  # noqa: E402
 from onec_client.client import OneCClient  # noqa: E402
 
 
@@ -40,8 +40,8 @@ class ScoreRequest(BaseModel):
 class PushRequest(BaseModel):
     calculation_id: str | None = Field(default=None,
                                        description="идентификатор расчета; по умолчанию ar1c-<дата среза>")
-    limit: int = Field(default=100, ge=1, le=5000,
-                       description="сколько первых оценок списка отправить")
+    limit: int = Field(default=LIST_SIZE, ge=1, le=5000,
+                       description="сколько первых оценок списка отправить; по умолчанию рабочая длина списка")
     demo: bool = Field(default=False,
                        description="демонстрационный режим: student_id вместо book_id")
 
@@ -111,7 +111,8 @@ def score(body: ScoreRequest) -> dict:
 
 
 @app.get("/scores/list")
-def scores_list(limit: int | None = Query(default=None, ge=1),
+def scores_list(limit: int = Query(default=LIST_SIZE, ge=1,
+                                    description="длина списка; по умолчанию рабочая длина"),
                 min_probability: float | None = Query(default=None, ge=0.0, le=1.0)) -> dict:
     """Послесессионный список студентов на дату материализации."""
     return get_service().session_list(limit=limit, min_probability=min_probability)

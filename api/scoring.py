@@ -2,7 +2,8 @@
 
 Послесессионный список это все студенты, материализованные в online-
 хранилище, отсортированные по вероятности риска на дату материализации.
-recall@100 в требованиях считается по списку на одну дату наблюдения.
+Метрики списка в требованиях (recall, precision, справедливость) считаются
+по списку рабочей длины LIST_SIZE на одну дату наблюдения.
 """
 
 from __future__ import annotations
@@ -18,6 +19,13 @@ for _path in (str(ROOT), str(ROOT / "src")):
 from api.explain import explain_one, explain_row, prepare_frame  # noqa: E402,F401
 from features.store import FeatureStore  # noqa: E402
 from models.loader import load_pipeline  # noqa: E402
+
+# Рабочая длина послесессионного списка (решение заказчика 01.12.2026,
+# корректировка 5 журнала отклонений docs/experiment_plan.md): список из 300
+# на проверке 2023-2025 годов закрывает разрывы полноты по группам
+# (0.03, 0.02, 0.10) при полноте 0.92; доли мест остаются экспериментом
+# (notebooks/06_real_data_model, раздел 12).
+LIST_SIZE = 300
 
 
 class StudentNotInStore(KeyError):

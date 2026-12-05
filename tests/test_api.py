@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 import api.main as api_main
 from api.explain import explain_one, explain_row
 from api.push import calculation_id_for, prepare_items, prepare_items_demo
-from api.scoring import ScoringService, StudentNotInStore
+from api.scoring import LIST_SIZE, ScoringService, StudentNotInStore
 
 COLUMNS = ["gpa_mean", "debts_open", "gender"]
 META = {"features": COLUMNS, "params": {"iterations": 250},
@@ -153,6 +153,23 @@ def test_scores_list_limit_and_threshold(client):
     assert body["count"] == 1
     body = client.get("/scores/list?min_probability=0.7").json()
     assert body["count"] == 1
+
+
+def test_default_list_size_is_working_size(client, monkeypatch):
+    """Список и отправка без limit берут рабочую длину списка (решение о 300)."""
+    assert LIST_SIZE == 300
+    service = api_main.app.state.service
+    seen, original = [], service.session_list
+
+    def recorder(limit=None, min_probability=None):
+        seen.append(limit)
+        return original(limit=limit, min_probability=min_probability)
+
+    monkeypatch.setattr(service, "session_list", recorder)
+    client.get("/scores/list")
+    client.post("/scores/push", json={"demo": True})
+    assert seen == [300, 300]
+    assert api_main.PushRequest().limit == 300
 
 
 def test_scores_list_empty_store():
